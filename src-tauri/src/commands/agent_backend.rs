@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 pub struct SessionContext {
     pub prompt: String,
     pub worktree_path: PathBuf,
-    pub repo_path: PathBuf,
     pub session_id: Option<String>,
     pub plan_mode: bool,
     pub thinking_mode: bool,

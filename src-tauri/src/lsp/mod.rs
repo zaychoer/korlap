@@ -251,33 +251,6 @@ pub fn get_diagnostics(
     Ok(result)
 }
 
-pub fn prepare_rename(
-    handle_arc: &Arc<Mutex<LspServerHandle>>,
-    file_path: &Path,
-    line: u32,
-    character: u32,
-    language_id: &str,
-) -> Result<serde_json::Value, LspError> {
-    let we_opened = ensure_document_open(handle_arc, file_path, language_id)?;
-    let uri = path_to_uri(file_path);
-
-    let result = send_request(
-        handle_arc,
-        "textDocument/prepareRename",
-        serde_json::json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": line, "character": character }
-        }),
-        QUERY_TIMEOUT,
-    );
-
-    if we_opened {
-        let _ = close_document(handle_arc, file_path);
-    }
-
-    result
-}
-
 pub fn rename(
     handle_arc: &Arc<Mutex<LspServerHandle>>,
     file_path: &Path,

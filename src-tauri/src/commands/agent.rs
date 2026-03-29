@@ -275,7 +275,6 @@ pub fn send_message(
     let ctx = SessionContext {
         prompt,
         worktree_path: worktree_path.clone(),
-        repo_path,
         session_id,
         plan_mode,
         thinking_mode,

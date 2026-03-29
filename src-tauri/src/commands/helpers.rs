@@ -72,7 +72,7 @@ pub fn get_shell_env() -> &'static ShellEnv {
                 })
         });
 
-        let home = std::env::var("HOME").ok();
+
 
         // Use interactive login shell (-lic) so .zshrc is sourced — this is
         // where nvm/fnm/volta add their PATH entries.  Delimiters protect
@@ -201,13 +201,12 @@ pub fn get_shell_env() -> &'static ShellEnv {
             all_vars.len()
         );
 
-        ShellEnv { ssh_auth_sock, home, path, claude_path, codex_path, all_vars }
+        ShellEnv { ssh_auth_sock, path, claude_path, codex_path, all_vars }
     })
 }
 
 pub struct ShellEnv {
     pub ssh_auth_sock: Option<String>,
-    pub home: Option<String>,
     pub path: Option<String>,
     pub claude_path: Option<String>,
     pub codex_path: Option<String>,

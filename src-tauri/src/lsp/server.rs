@@ -216,18 +216,6 @@ impl LspServerPool {
             }
         }
     }
-
-    /// Shut down all servers (called on app exit).
-    pub fn shutdown_all(&mut self) {
-        let keys: Vec<LspServerKey> = self.servers.keys().cloned().collect();
-        for key in keys {
-            if let Some(handle_arc) = self.servers.remove(&key) {
-                if let Ok(mut handle) = handle_arc.lock() {
-                    let _ = shutdown_server(&mut handle);
-                }
-            }
-        }
-    }
 }
 
 // ── Server lifecycle ────────────────────────────────────────────────

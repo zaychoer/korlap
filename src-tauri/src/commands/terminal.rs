@@ -33,24 +33,6 @@ pub fn kill_workspace_terminals(
     }
 }
 
-/// Remove and kill all terminals belonging to a repo (plan-mode terminals).
-pub fn kill_repo_terminals(
-    terminals: &mut std::collections::HashMap<String, crate::state::TerminalHandle>,
-    repo_id: &str,
-) {
-    let prefix = format!("repo:{}:", repo_id);
-    let keys: Vec<String> = terminals
-        .keys()
-        .filter(|k| k.starts_with(&prefix))
-        .cloned()
-        .collect();
-    for key in keys {
-        if let Some(mut handle) = terminals.remove(&key) {
-            let _ = handle.child.kill();
-        }
-    }
-}
-
 /// Shared PTY spawning logic used by both workspace and repo terminal commands.
 fn spawn_pty(
     cwd: PathBuf,
