@@ -1,6 +1,6 @@
 use crate::commands::agent::{ModelOption, ToolUseInfo};
-use crate::commands::helpers::{get_shell_env, inject_shell_env};
-use crate::state::{AgentProvider, McpServerConfig};
+use crate::commands::helpers::{get_shell_env, inject_shell_env, forge_token_env_var, forge_git_config_params};
+use crate::state::{AgentProvider, ForgeProvider, McpServerConfig};
 use std::path::{Path, PathBuf};
 
 // ── Shared types ─────────────────────────────────────────────────────
@@ -19,7 +19,8 @@ pub struct SessionContext {
     pub mcp_dir: PathBuf,
     pub workspace_id: String,
     pub images_dir: PathBuf,
-    pub gh_token: Option<String>,
+    pub forge_token: Option<String>,
+    pub forge_provider: ForgeProvider,
     pub disallowed_tools: &'static str,
 }
 
@@ -230,14 +231,11 @@ impl AgentBackend for ClaudeBackend {
 
         inject_shell_env(&mut cmd);
 
-        if let Some(ref token) = ctx.gh_token {
-            cmd.env("GH_TOKEN", token);
+        if let Some(ref token) = ctx.forge_token {
+            cmd.env(forge_token_env_var(ctx.forge_provider), token);
             cmd.env(
                 "GIT_CONFIG_PARAMETERS",
-                format!(
-                    "'url.https://oauth2:{}@github.com/.insteadOf=git@github.com:'",
-                    token
-                ),
+                forge_git_config_params(ctx.forge_provider, token),
             );
         }
 
@@ -583,14 +581,11 @@ impl AgentBackend for CodexBackend {
 
         inject_shell_env(&mut cmd);
 
-        if let Some(ref token) = ctx.gh_token {
-            cmd.env("GH_TOKEN", token);
+        if let Some(ref token) = ctx.forge_token {
+            cmd.env(forge_token_env_var(ctx.forge_provider), token);
             cmd.env(
                 "GIT_CONFIG_PARAMETERS",
-                format!(
-                    "'url.https://oauth2:{}@github.com/.insteadOf=git@github.com:'",
-                    token
-                ),
+                forge_git_config_params(ctx.forge_provider, token),
             );
         }
 

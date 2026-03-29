@@ -319,7 +319,7 @@
 
   async function bindProfilesForExistingRepos(profiles: { login: string }[]) {
     const logins = profiles.map((p) => p.login);
-    const unbound = repos.filter((r) => !r.gh_profile);
+    const unbound = repos.filter((r) => !r.forge_profile);
     if (unbound.length === 0) return;
 
     const results = await Promise.allSettled(
@@ -327,7 +327,7 @@
         const matchedLogin = await checkRepoGhAccess(repo.path, logins);
         if (matchedLogin) {
           await setRepoProfile(repo.id, matchedLogin);
-          repo.gh_profile = matchedLogin;
+          repo.forge_profile = matchedLogin;
           return true;
         }
         return false;
@@ -433,7 +433,7 @@
         }
         const repo = await addRepo(selected);
         await setRepoProfile(repo.id, selectedProfile);
-        repo.gh_profile = selectedProfile;
+        repo.forge_profile = selectedProfile;
         if (!repos.find((r) => r.id === repo.id)) {
           repos = [...repos, repo];
         }
@@ -930,7 +930,8 @@
       branch: "",
       worktree_path: "",
       repo_id: repoId,
-      gh_profile: null,
+      forge_profile: null,
+      forge_provider: "github",
       status: "waiting",
       created_at: Date.now() / 1000,
     };
@@ -965,7 +966,8 @@
       branch: data.branchName,
       worktree_path: "",
       repo_id: repoId,
-      gh_profile: null,
+      forge_profile: null,
+      forge_provider: "github",
       status: "waiting",
       created_at: Date.now() / 1000,
       task_description: data.description || null,
@@ -1436,7 +1438,8 @@
       branch: "",
       worktree_path: "",
       repo_id: repoId,
-      gh_profile: null,
+      forge_profile: null,
+      forge_provider: "github",
       status: "waiting",
       created_at: Date.now() / 1000,
       task_title: todo.title,
@@ -2181,7 +2184,10 @@
   // Thin wrappers binding the reactive maps to the extracted helpers
   const refreshChangeCounts = (wsId: string) => _refreshChangeCounts(wsId, changeCounts);
   const refreshPrStatus = async (wsId: string): Promise<boolean> => {
-    const changed = await _refreshPrStatus(wsId, prStatusMap);
+    // Determine forge provider from the workspace's repo
+    const ws = workspaces.find((w) => w.id === wsId);
+    const forgeProvider = ws ? (repos.find((r) => r.id === ws.repo_id)?.forge_provider ?? "github") : "github";
+    const changed = await _refreshPrStatus(wsId, prStatusMap, forgeProvider);
     if (changed) {
       rebuildStaging();
       const pr = prStatusMap.get(wsId);
@@ -2318,8 +2324,8 @@
             <div class="repo-row" onclick={() => selectRepo(repo)} onkeydown={(e) => { if (e.key === "Enter") selectRepo(repo); }} tabindex="0" role="button">
               <span class="repo-row-name">{repo.display_name}</span>
               <span class="repo-row-right">
-                {#if repo.gh_profile}
-                  <span class="repo-row-profile">{repo.gh_profile}</span>
+                {#if repo.forge_profile}
+                  <span class="repo-row-profile">{repo.forge_profile}</span>
                 {/if}
                 <button
                   class="repo-row-remove"

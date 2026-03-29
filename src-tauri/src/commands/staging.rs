@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use tauri::State;
 use uuid::Uuid;
 
-use super::helpers::{detect_default_branch, git_cmd_with_auth, inject_shell_env, now_unix, resolve_gh_token};
+use super::helpers::{detect_default_branch, git_cmd_with_forge_auth, inject_shell_env, now_unix, resolve_forge_token};
 
 #[derive(Clone, serde::Serialize)]
 pub struct StagingResult {
@@ -18,18 +18,18 @@ pub async fn create_staging_workspace(
     branch_names: Vec<String>,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<StagingResult, String> {
-    let (repo_path, gh_profile, worktree_base) = {
+    let (repo_path, forge_profile, forge_provider, worktree_base) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let repo = st.repos.get(&repo_id).ok_or("Repo not found")?;
-        (repo.path.clone(), repo.gh_profile.clone(), st.worktree_dir())
+        (repo.path.clone(), repo.forge_profile.clone(), repo.forge_provider, st.worktree_dir())
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
 
     let base_branch = detect_default_branch(&repo_path)?;
 
     // Fetch origin/<default_branch>
-    let mut fetch_cmd = git_cmd_with_auth(&repo_path, &gh_token);
+    let mut fetch_cmd = git_cmd_with_forge_auth(&repo_path, forge_provider, &forge_token);
     fetch_cmd.args(["fetch", "origin", &base_branch]);
     let fetch_output = fetch_cmd
         .output()
@@ -142,7 +142,7 @@ pub async fn create_staging_workspace(
 
     for branch in &branch_names {
         // Fetch the branch
-        let mut fetch_br = git_cmd_with_auth(&repo_path, &gh_token);
+        let mut fetch_br = git_cmd_with_forge_auth(&repo_path, forge_provider, &forge_token);
         fetch_br.args(["fetch", "origin", branch]);
         let fetch_out = fetch_br
             .output()
@@ -189,7 +189,7 @@ pub async fn create_staging_workspace(
         branch: "korlap/staging".to_string(),
         worktree_path,
         repo_id: repo_id.clone(),
-        gh_profile,
+        forge_profile,
         status: WorkspaceStatus::Waiting,
         created_at: now_unix(),
         task_title: Some("Staging".to_string()),
@@ -197,6 +197,7 @@ pub async fn create_staging_workspace(
         source_todo_id: None,
         custom_branch: false,
         provider_override: None,
+        forge_provider,
     };
 
     let mut st = state.lock().map_err(|e| e.to_string())?;

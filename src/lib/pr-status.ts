@@ -1,5 +1,5 @@
 import type { SvelteMap } from "svelte/reactivity";
-import { getPrStatus, getChangedFiles, checkBaseUpdates, type PrStatus } from "$lib/ipc";
+import { getForgeStatus, getChangedFiles, checkBaseUpdates, type PrStatus, type ForgeProvider } from "$lib/ipc";
 
 // ── PR Status Cache (localStorage) ─────────────────────
 
@@ -56,9 +56,9 @@ export function clearPrStatusCacheForRepo(workspaceIds: string[]) {
 // ── PR Status Refresh ────────────────────────────────────
 
 // Only triggers reactivity when the status actually changed to avoid DOM thrash.
-export async function refreshPrStatus(wsId: string, prStatusMap: SvelteMap<string, PrStatus>): Promise<boolean> {
+export async function refreshPrStatus(wsId: string, prStatusMap: SvelteMap<string, PrStatus>, forgeProvider: ForgeProvider = "github"): Promise<boolean> {
   try {
-    const pr = await getPrStatus(wsId);
+    const pr = await getForgeStatus(wsId, forgeProvider);
     const prev = prStatusMap.get(wsId);
     if (
       prev &&

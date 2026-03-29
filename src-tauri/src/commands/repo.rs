@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use tauri::State;
 use uuid::Uuid;
 
-use super::helpers::{detect_default_branch, repo_display_name};
+use super::helpers::{detect_default_branch, detect_forge_provider, repo_display_name};
 
 #[derive(Clone, serde::Serialize)]
 pub struct RepoDetail {
@@ -88,10 +88,10 @@ pub(super) fn register_repo(
 
     // Deduplicate by path
     if let Some(existing_id) = st.repos.values().find(|r| r.path == path).map(|r| r.id.clone()) {
-        // Update gh_profile if provided
+        // Update forge_profile if provided
         if gh_profile.is_some() {
             if let Some(repo) = st.repos.get_mut(&existing_id) {
-                repo.gh_profile = gh_profile;
+                repo.forge_profile = gh_profile;
             }
             st.save_repos()?;
         }
@@ -103,11 +103,14 @@ pub(super) fn register_repo(
         });
     }
 
+    let forge_provider = detect_forge_provider(&path);
+
     let repo = RepoInfo {
         id: Uuid::new_v4().to_string(),
         path,
-        gh_profile,
+        forge_profile: gh_profile,
         default_branch: Some(default_branch.clone()),
+        forge_provider,
     };
 
     st.repos.insert(repo.id.clone(), repo.clone());

@@ -3,16 +3,20 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 // ── Types ────────────────────────────────────────────────────────────
 
+export type ForgeProvider = "github" | "gitlab";
+
 export interface RepoInfo {
   id: string;
   path: string;
-  gh_profile: string | null;
+  forge_profile: string | null;
+  forge_provider: ForgeProvider;
 }
 
 export interface RepoDetail {
   id: string;
   path: string;
-  gh_profile: string | null;
+  forge_profile: string | null;
+  forge_provider: ForgeProvider;
   display_name: string;
   default_branch: string;
 }
@@ -25,7 +29,8 @@ export interface WorkspaceInfo {
   branch: string;
   worktree_path: string;
   repo_id: string;
-  gh_profile: string | null;
+  forge_profile: string | null;
+  forge_provider: ForgeProvider;
   status: "running" | "waiting";
   created_at: number;
   task_title?: string | null;
@@ -172,6 +177,127 @@ export async function checkRepoGhAccess(
   profiles: string[],
 ): Promise<string | null> {
   return invoke<string | null>("check_repo_gh_access", { path, profiles });
+}
+
+// ── GitLab Profiles ─────────────────────────────────────────────────
+
+export interface GlProfile {
+  login: string;
+  active: boolean;
+}
+
+export async function listGlProfiles(): Promise<GlProfile[]> {
+  return invoke<GlProfile[]>("list_gl_profiles");
+}
+
+// ── GitLab Onboarding ───────────────────────────────────────────────
+
+export interface GlCliStatus {
+  installed: boolean;
+  authenticated: boolean;
+  profiles: GlProfile[];
+}
+
+export async function checkGlCli(): Promise<GlCliStatus> {
+  return invoke<GlCliStatus>("check_gl_cli");
+}
+
+export async function glAuthLogin(): Promise<void> {
+  return invoke("gl_auth_login");
+}
+
+export async function cancelGlAuthLogin(): Promise<void> {
+  return invoke("cancel_gl_auth_login");
+}
+
+export interface GlRepoEntry {
+  full_name: string;
+  description: string;
+  is_fork: boolean;
+  clone_url: string;
+  updated_at: string;
+}
+
+export async function listGlRepos(
+  profile: string,
+  search?: string,
+): Promise<GlRepoEntry[]> {
+  return invoke<GlRepoEntry[]>("list_gl_repos", {
+    profile,
+    search: search ?? null,
+  });
+}
+
+export async function cloneGlRepo(
+  cloneUrl: string,
+  repoName: string,
+  profile: string,
+  destPath?: string,
+): Promise<RepoDetail> {
+  return invoke<RepoDetail>("clone_gl_repo", {
+    cloneUrl,
+    repoName,
+    destPath: destPath ?? null,
+    profile,
+  });
+}
+
+export async function createGlRepo(
+  name: string,
+  isPrivate: boolean,
+  description: string | null,
+  profile: string,
+): Promise<RepoDetail> {
+  return invoke<RepoDetail>("create_gl_repo", {
+    name,
+    private: isPrivate,
+    description,
+    profile,
+  });
+}
+
+export async function checkRepoGlAccess(
+  path: string,
+  profiles: string[],
+): Promise<string | null> {
+  return invoke<string | null>("check_repo_gl_access", { path, profiles });
+}
+
+export async function getMrStatus(workspaceId: string): Promise<PrStatus> {
+  return invoke<PrStatus>("get_mr_status", { workspaceId });
+}
+
+export async function getMrTemplate(repoId: string): Promise<string> {
+  return invoke<string>("get_mr_template", { repoId });
+}
+
+export async function glMrMerge(
+  workspaceId: string,
+  mrNumber: number,
+): Promise<void> {
+  return invoke("gl_mr_merge", { workspaceId, mrNumber });
+}
+
+// ── Forge helpers (provider-agnostic) ───────────────────────────────
+
+/** Get the label for merge requests based on forge provider */
+export function mergeRequestLabel(provider: ForgeProvider): "PR" | "MR" {
+  return provider === "gitlab" ? "MR" : "PR";
+}
+
+/** Get the merge status for any forge provider */
+export async function getForgeStatus(workspaceId: string, provider: ForgeProvider): Promise<PrStatus> {
+  return provider === "gitlab" ? getMrStatus(workspaceId) : getPrStatus(workspaceId);
+}
+
+/** Merge via the appropriate forge CLI */
+export async function forgeMerge(workspaceId: string, number: number, provider: ForgeProvider): Promise<void> {
+  return provider === "gitlab" ? glMrMerge(workspaceId, number) : ghPrMerge(workspaceId, number);
+}
+
+/** Get the merge template for the forge provider */
+export async function getForgeTemplate(repoId: string, provider: ForgeProvider): Promise<string> {
+  return provider === "gitlab" ? getMrTemplate(repoId) : getPrTemplate(repoId);
 }
 
 // ── Jira ─────────────────────────────────────────────────────────────

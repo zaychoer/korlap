@@ -17,13 +17,24 @@ pub enum AgentProvider {
     Codex,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ForgeProvider {
+    #[default]
+    GitHub,
+    GitLab,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RepoInfo {
     pub id: String,
     pub path: PathBuf,
-    pub gh_profile: Option<String>,
+    #[serde(alias = "gh_profile")]
+    pub forge_profile: Option<String>,
     #[serde(default)]
     pub default_branch: Option<String>,
+    #[serde(default)]
+    pub forge_provider: ForgeProvider,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,7 +44,8 @@ pub struct WorkspaceInfo {
     pub branch: String,
     pub worktree_path: PathBuf,
     pub repo_id: String,
-    pub gh_profile: Option<String>,
+    #[serde(alias = "gh_profile")]
+    pub forge_profile: Option<String>,
     pub status: WorkspaceStatus,
     pub created_at: u64,
     #[serde(default)]
@@ -46,6 +58,8 @@ pub struct WorkspaceInfo {
     pub custom_branch: bool,
     #[serde(default)]
     pub provider_override: Option<AgentProvider>,
+    #[serde(default)]
+    pub forge_provider: ForgeProvider,
 }
 
 pub fn effective_provider(ws: &WorkspaceInfo, settings: &RepoSettings) -> AgentProvider {
