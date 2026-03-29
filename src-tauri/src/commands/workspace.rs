@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 use uuid::Uuid;
 
-use super::helpers::{detect_default_branch, inject_shell_env, now_unix};
+use super::helpers::{detect_default_branch, git_cmd_with_forge_auth, inject_shell_env, now_unix, resolve_forge_token};
 
 // ── Random workspace names ───────────────────────────────────────────
 
@@ -51,59 +51,28 @@ pub async fn create_workspace(
     custom_branch: Option<String>,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<WorkspaceInfo, String> {
-    let (repo_path, gh_profile) = {
+    let (repo_path, forge_profile, forge_provider) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let repo = st.repos.get(&repo_id).ok_or("Repo not found")?;
-        (repo.path.clone(), repo.gh_profile.clone())
+        (repo.path.clone(), repo.forge_profile.clone(), repo.forge_provider)
     };
 
-    // Resolve GH token early — if a profile is configured but the token can't be
+    // Resolve forge token early — if a profile is configured but the token can't be
     // obtained, fail immediately rather than silently branching off stale data.
-    let gh_token = if let Some(ref profile) = gh_profile {
-        let mut gh_auth_cmd = std::process::Command::new("gh");
-        gh_auth_cmd.args(["auth", "token", "--user", profile]);
-        inject_shell_env(&mut gh_auth_cmd);
-        let output = gh_auth_cmd
-            .output()
-            .map_err(|e| format!("Failed to run gh: {}", e))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "Cannot authenticate as GitHub profile '{}'. \
-                 Fix your gh auth or change the repo's profile.\n{}",
-                profile,
-                stderr.trim()
-            ));
-        }
-        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
-    } else {
-        None
-    };
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
+    if forge_profile.is_some() && forge_token.is_none() {
+        return Err(format!(
+            "Cannot authenticate as profile '{}'. \
+             Fix your auth or change the repo's profile.",
+            forge_profile.as_deref().unwrap_or("unknown"),
+        ));
+    }
 
     let base_branch = detect_default_branch(&repo_path)?;
 
     // Fetch origin so we branch from the latest remote state.
-    // When a gh_profile is set, rewrite SSH URLs to HTTPS with the token so
-    // git authenticates as the selected profile, not the ambient SSH key.
-    let mut fetch_cmd = std::process::Command::new("git");
-    if let Some(ref token) = gh_token {
-        fetch_cmd.args([
-            "-c",
-            &format!(
-                "url.https://x-access-token:{}@github.com/.insteadOf=git@github.com:",
-                token
-            ),
-            "-c",
-            &format!(
-                "url.https://x-access-token:{}@github.com/.insteadOf=ssh://git@github.com/",
-                token
-            ),
-        ]);
-    }
-    fetch_cmd
-        .args(["fetch", "origin", &base_branch])
-        .current_dir(&repo_path);
-    inject_shell_env(&mut fetch_cmd);
+    let mut fetch_cmd = git_cmd_with_forge_auth(&repo_path, forge_provider, &forge_token);
+    fetch_cmd.args(["fetch", "origin", &base_branch]);
     let fetch_output = fetch_cmd
         .output()
         .map_err(|e| format!("Failed to run git fetch: {}", e))?;
@@ -113,21 +82,21 @@ pub async fn create_workspace(
         let lower = stderr.to_lowercase();
 
         let hint = if lower.contains("repository not found") || lower.contains("could not read from remote") {
-            if gh_profile.is_some() {
-                "The configured GitHub profile may not have access to this repo. \
+            if forge_profile.is_some() {
+                "The configured profile may not have access to this repo. \
                  Try changing the profile in repo settings."
             } else {
-                "No GitHub profile is set for this repo. \
+                "No profile is set for this repo. \
                  Set one in repo settings so Korlap can authenticate."
             }
         } else if lower.contains("could not resolve host") {
             "Check your internet connection and try again."
         } else if lower.contains("permission denied") || lower.contains("authentication failed") {
-            if gh_profile.is_some() {
+            if forge_profile.is_some() {
                 "Authentication failed. The token for this profile may be expired. \
-                 Run `gh auth refresh` or change the profile in repo settings."
+                 Refresh your auth or change the profile in repo settings."
             } else {
-                "Authentication failed. Set a GitHub profile in repo settings."
+                "Authentication failed. Set a profile in repo settings."
             }
         } else {
             "Check your git remote configuration and network connection."
@@ -224,7 +193,7 @@ pub async fn create_workspace(
         branch,
         worktree_path: worktree_path.clone(),
         repo_id: repo_id.clone(),
-        gh_profile,
+        forge_profile,
         status: WorkspaceStatus::Waiting,
         created_at: now_unix(),
         task_title,
@@ -232,6 +201,7 @@ pub async fn create_workspace(
         source_todo_id,
         custom_branch: custom_branch.is_some(),
         provider_override: None,
+        forge_provider,
     };
 
     // Check if there's a setup script to run

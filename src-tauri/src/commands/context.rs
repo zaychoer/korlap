@@ -5,7 +5,8 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use super::agent::{AgentEvent, ToolUseInfo};
-use super::helpers::{get_shell_env, inject_shell_env, now_unix, resolve_gh_token};
+use super::helpers::{get_shell_env, inject_shell_env, now_unix, resolve_forge_token, forge_token_env_var, forge_cmd_with_auth};
+use crate::state::ForgeProvider;
 
 /// Get the current HEAD commit SHA of a git repo.
 fn git_head_commit(repo_path: &str) -> Option<String> {
@@ -88,12 +89,13 @@ pub async fn regenerate_hot(
     repo_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let (repo_path, gh_profile, context_dir) = {
+    let (repo_path, forge_profile, forge_provider, context_dir) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let repo = st.repos.get(&repo_id).ok_or("Repo not found")?;
         (
             repo.path.clone(),
-            repo.gh_profile.clone(),
+            repo.forge_profile.clone(),
+            repo.forge_provider,
             st.context_dir(&repo_id),
         )
     };
@@ -155,34 +157,41 @@ pub async fn regenerate_hot(
             Err(e) => tracing::warn!("git branch -r failed for hot.md: {}", e),
         }
 
-        // gh pr list
-        let gh_token = resolve_gh_token(&gh_profile);
-        let mut gh_cmd = std::process::Command::new("gh");
-        gh_cmd.args([
-            "pr",
-            "list",
-            "--json",
-            "number,title,headRefName,state",
-            "--limit",
-            "10",
-        ]);
-        gh_cmd.current_dir(&repo_path);
-        inject_shell_env(&mut gh_cmd);
-        if let Some(ref token) = gh_token {
-            gh_cmd.env("GH_TOKEN", token);
+        // List open PRs/MRs
+        let forge_token = resolve_forge_token(forge_provider, &forge_profile);
+        let mut forge_cmd = forge_cmd_with_auth(&repo_path, forge_provider, &forge_token);
+        match forge_provider {
+            ForgeProvider::GitHub => {
+                forge_cmd.args([
+                    "pr", "list",
+                    "--json", "number,title,headRefName,state",
+                    "--limit", "10",
+                ]);
+            }
+            ForgeProvider::GitLab => {
+                forge_cmd.args([
+                    "mr", "list",
+                    "--json", "iid,title,source_branch,state",
+                    "--per-page", "10",
+                ]);
+            }
         }
-        match gh_cmd.output() {
+        let mr_label = match forge_provider {
+            ForgeProvider::GitHub => "PRs",
+            ForgeProvider::GitLab => "MRs",
+        };
+        match forge_cmd.output() {
             Ok(o) if o.status.success() => {
                 let out = String::from_utf8_lossy(&o.stdout).trim().to_string();
                 if !out.is_empty() && out != "[]" {
-                    sections.push(format!("## Open PRs\n```json\n{}\n```", out));
+                    sections.push(format!("## Open {}\n```json\n{}\n```", mr_label, out));
                 }
             }
             Ok(o) => {
                 let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                tracing::warn!("gh pr list failed for hot.md: {}", err);
+                tracing::warn!("forge pr/mr list failed for hot.md: {}", err);
             }
-            Err(e) => tracing::warn!("gh pr list failed for hot.md: {}", e),
+            Err(e) => tracing::warn!("forge pr/mr list failed for hot.md: {}", e),
         }
 
         let content = sections.join("\n\n");
@@ -390,7 +399,7 @@ pub fn build_knowledge_base(
     state: State<'_, Arc<Mutex<AppState>>>,
     app: AppHandle,
 ) -> Result<(), String> {
-    let (repo_path, gh_profile, context_dir, meta) = {
+    let (repo_path, forge_profile, forge_provider, context_dir, meta) = {
         let mut st = state.lock().map_err(|e| e.to_string())?;
 
         // Prevent concurrent builds
@@ -400,7 +409,8 @@ pub fn build_knowledge_base(
 
         let repo = st.repos.get(&repo_id).ok_or("Repo not found")?;
         let repo_path = repo.path.clone();
-        let gh_profile = repo.gh_profile.clone();
+        let forge_profile = repo.forge_profile.clone();
+        let fp = repo.forge_provider;
         let context_dir = st.context_dir(&repo_id);
 
         let meta = st.context_meta.entry(repo_id.clone()).or_default().clone();
@@ -411,7 +421,7 @@ pub fn build_knowledge_base(
             .map(|m| m.build_status = ContextBuildStatus::Building);
         let _ = st.save_context_meta();
 
-        (repo_path, gh_profile, context_dir, meta)
+        (repo_path, forge_profile, fp, context_dir, meta)
     };
 
     let _ = std::fs::create_dir_all(&context_dir);
@@ -549,10 +559,10 @@ Delete {output_dir}/tmp/ after synthesis. Write a brief summary of what was foun
 
     inject_shell_env(&mut cmd);
 
-    // Inject GH token if available
-    let gh_token = resolve_gh_token(&gh_profile);
-    if let Some(ref token) = gh_token {
-        cmd.env("GH_TOKEN", token);
+    // Inject forge token if available
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
+    if let Some(ref token) = forge_token {
+        cmd.env(forge_token_env_var(forge_provider), token);
     }
 
     let mut child = cmd
@@ -889,7 +899,7 @@ pub fn update_context_after_merge(
     state: State<'_, Arc<Mutex<AppState>>>,
     app: AppHandle,
 ) -> Result<(), String> {
-    let (repo_path, worktree_path, gh_profile, context_dir, ws_branch, base_branch) = {
+    let (repo_path, worktree_path, forge_profile, forge_provider, context_dir, ws_branch, base_branch) = {
         let st = state.lock().map_err(|e| e.to_string())?;
 
         // Prevent concurrent builds/updates
@@ -909,7 +919,8 @@ pub fn update_context_after_merge(
         (
             repo.path.clone(),
             ws.worktree_path.clone(),
-            repo.gh_profile.clone(),
+            repo.forge_profile.clone(),
+            repo.forge_provider,
             st.context_dir(&repo_id),
             ws.branch.clone(),
             base,
@@ -1002,9 +1013,9 @@ Explain each change you made and why in a brief summary at the end."#,
 
     inject_shell_env(&mut cmd);
 
-    let gh_token = resolve_gh_token(&gh_profile);
-    if let Some(ref token) = gh_token {
-        cmd.env("GH_TOKEN", token);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
+    if let Some(ref token) = forge_token {
+        cmd.env(forge_token_env_var(forge_provider), token);
     }
 
     let mut child = cmd
@@ -1294,13 +1305,14 @@ End with a brief summary of changes made."#,
 
     inject_shell_env(&mut cmd);
 
-    // Inject GH token if available
+    // Inject forge token if available
     {
         let st = state.lock().map_err(|e| e.to_string())?;
-        let gh_profile = st.repos.get(&repo_id).and_then(|r| r.gh_profile.clone());
-        let gh_token = resolve_gh_token(&gh_profile);
-        if let Some(ref token) = gh_token {
-            cmd.env("GH_TOKEN", token);
+        if let Some(repo) = st.repos.get(&repo_id) {
+            let forge_token = resolve_forge_token(repo.forge_provider, &repo.forge_profile);
+            if let Some(ref token) = forge_token {
+                cmd.env(forge_token_env_var(repo.forge_provider), token);
+            }
         }
     }
 

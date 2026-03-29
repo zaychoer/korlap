@@ -2,7 +2,7 @@ use crate::state::AppState;
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
-use super::helpers::{git_cmd_with_auth, resolve_gh_token};
+use super::helpers::{git_cmd_with_forge_auth, resolve_forge_token};
 
 // ── Repo branch commands ────────────────────────────────────────────
 
@@ -314,14 +314,14 @@ pub async fn git_push(
     workspace_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let (worktree_path, fallback_branch, gh_profile) = {
+    let (worktree_path, fallback_branch, forge_profile, forge_provider) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let ws = st.workspaces.get(&workspace_id).ok_or("Workspace not found")?;
         let repo = st.repos.get(&ws.repo_id).ok_or("Repo not found")?;
-        (ws.worktree_path.clone(), ws.branch.clone(), repo.gh_profile.clone())
+        (ws.worktree_path.clone(), ws.branch.clone(), repo.forge_profile.clone(), repo.forge_provider)
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
 
     tauri::async_runtime::spawn_blocking(move || {
         // Use actual git branch — metadata may be stale after a rename failure
@@ -334,7 +334,7 @@ pub async fn git_push(
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or(fallback_branch);
 
-        let mut cmd = git_cmd_with_auth(&worktree_path, &gh_token);
+        let mut cmd = git_cmd_with_forge_auth(&worktree_path, forge_provider, &forge_token);
         cmd.args(["push", "-u", "origin", &branch]);
 
         let output = cmd.output().map_err(|e| format!("Failed to run git push: {}", e))?;
@@ -356,19 +356,19 @@ pub async fn check_main_behind(
     repo_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<u32, String> {
-    let (repo_path, gh_profile, base_branch) = {
+    let (repo_path, forge_profile, forge_provider, base_branch) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let repo = st.repos.get(&repo_id).ok_or("Repo not found")?;
         let branch = repo.default_branch.clone()
             .unwrap_or_else(|| "main".to_string());
-        (repo.path.clone(), repo.gh_profile.clone(), branch)
+        (repo.path.clone(), repo.forge_profile.clone(), repo.forge_provider, branch)
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
 
     tauri::async_runtime::spawn_blocking(move || {
         // Fetch latest
-        let mut fetch = git_cmd_with_auth(&repo_path, &gh_token);
+        let mut fetch = git_cmd_with_forge_auth(&repo_path, forge_provider, &forge_token);
         fetch.args(["fetch", "origin", &base_branch]);
         let output = fetch.output()
             .map_err(|e| format!("Failed to run git fetch: {}", e))?;
@@ -402,19 +402,19 @@ pub async fn sync_main(
     repo_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let (repo_path, gh_profile, base_branch) = {
+    let (repo_path, forge_profile, forge_provider, base_branch) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let repo = st.repos.get(&repo_id).ok_or("Repo not found")?;
         let branch = repo.default_branch.clone()
             .unwrap_or_else(|| "main".to_string());
-        (repo.path.clone(), repo.gh_profile.clone(), branch)
+        (repo.path.clone(), repo.forge_profile.clone(), repo.forge_provider, branch)
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
 
     tauri::async_runtime::spawn_blocking(move || {
         // 1. Fetch latest from origin
-        let mut fetch = git_cmd_with_auth(&repo_path, &gh_token);
+        let mut fetch = git_cmd_with_forge_auth(&repo_path, forge_provider, &forge_token);
         fetch.args(["fetch", "origin", &base_branch]);
         let output = fetch
             .output()
@@ -489,19 +489,19 @@ pub async fn check_base_updates(
     workspace_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<BaseUpdateStatus, String> {
-    let (worktree_path, base_branch, gh_profile) = {
+    let (worktree_path, base_branch, forge_profile, forge_provider) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let ws = st.workspaces.get(&workspace_id).ok_or("Workspace not found")?;
         let repo = st.repos.get(&ws.repo_id).ok_or("Repo not found")?;
         let base = repo.default_branch.clone().unwrap_or_else(|| "main".to_string());
-        (ws.worktree_path.clone(), base, repo.gh_profile.clone())
+        (ws.worktree_path.clone(), base, repo.forge_profile.clone(), repo.forge_provider)
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
 
     tauri::async_runtime::spawn_blocking(move || {
         // Fetch latest from origin for the base branch
-        let mut fetch_cmd = git_cmd_with_auth(&worktree_path, &gh_token);
+        let mut fetch_cmd = git_cmd_with_forge_auth(&worktree_path, forge_provider, &forge_token);
         fetch_cmd.args(["fetch", "origin", &base_branch]);
         fetch_cmd
             .stdout(std::process::Stdio::null())
@@ -553,19 +553,19 @@ pub async fn update_from_base(
     workspace_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let (worktree_path, base_branch, gh_profile) = {
+    let (worktree_path, base_branch, forge_profile, forge_provider) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let ws = st.workspaces.get(&workspace_id).ok_or("Workspace not found")?;
         let repo = st.repos.get(&ws.repo_id).ok_or("Repo not found")?;
         let base = repo.default_branch.clone().unwrap_or_else(|| "main".to_string());
-        (ws.worktree_path.clone(), base, repo.gh_profile.clone())
+        (ws.worktree_path.clone(), base, repo.forge_profile.clone(), repo.forge_provider)
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let forge_token = resolve_forge_token(forge_provider, &forge_profile);
 
     tauri::async_runtime::spawn_blocking(move || {
         // Fetch latest
-        let mut fetch_cmd = git_cmd_with_auth(&worktree_path, &gh_token);
+        let mut fetch_cmd = git_cmd_with_forge_auth(&worktree_path, forge_provider, &forge_token);
         fetch_cmd.args(["fetch", "origin", &base_branch]);
         let fetch_output = fetch_cmd
             .output()

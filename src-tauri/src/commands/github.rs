@@ -61,7 +61,7 @@ pub fn set_repo_profile(
 ) -> Result<(), String> {
     let mut st = state.lock().map_err(|e| e.to_string())?;
     let repo = st.repos.get_mut(&repo_id).ok_or("Repo not found")?;
-    repo.gh_profile = profile;
+    repo.forge_profile = profile;
     st.save_repos()?;
     Ok(())
 }
@@ -450,7 +450,7 @@ pub async fn get_pr_status(
     workspace_id: String,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<PrStatus, String> {
-    let (worktree_path, fallback_branch, gh_profile) = {
+    let (worktree_path, fallback_branch, forge_profile) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let ws = st
             .workspaces
@@ -460,7 +460,7 @@ pub async fn get_pr_status(
             .repos
             .get(&ws.repo_id)
             .ok_or("Repo not found")?;
-        (ws.worktree_path.clone(), ws.branch.clone(), repo.gh_profile.clone())
+        (ws.worktree_path.clone(), ws.branch.clone(), repo.forge_profile.clone())
     };
 
     // Use actual git branch — metadata may be stale after a rename failure
@@ -474,7 +474,7 @@ pub async fn get_pr_status(
         .unwrap_or(fallback_branch);
 
     // Resolve GH token outside the lock to avoid blocking other commands
-    let gh_token = if let Some(ref profile) = gh_profile {
+    let gh_token = if let Some(ref profile) = forge_profile {
         let mut gh_auth_cmd = std::process::Command::new("gh");
         gh_auth_cmd.args(["auth", "token", "--user", profile]);
         inject_shell_env(&mut gh_auth_cmd);
@@ -614,14 +614,14 @@ pub async fn gh_pr_merge(
     pr_number: i64,
     state: State<'_, Arc<Mutex<AppState>>>,
 ) -> Result<(), String> {
-    let (worktree_path, gh_profile) = {
+    let (worktree_path, forge_profile) = {
         let st = state.lock().map_err(|e| e.to_string())?;
         let ws = st.workspaces.get(&workspace_id).ok_or("Workspace not found")?;
         let repo = st.repos.get(&ws.repo_id).ok_or("Repo not found")?;
-        (ws.worktree_path.clone(), repo.gh_profile.clone())
+        (ws.worktree_path.clone(), repo.forge_profile.clone())
     };
 
-    let gh_token = resolve_gh_token(&gh_profile);
+    let gh_token = resolve_gh_token(&forge_profile);
 
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = gh_cmd_with_auth(&worktree_path, &gh_token);

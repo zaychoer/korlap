@@ -254,12 +254,19 @@ pub fn inject_shell_env(cmd: &mut std::process::Command) {
     }
 }
 
-/// Resolve the GH token for a given profile via `gh auth token`.
-/// Returns None if no profile is set or the token cannot be obtained.
-pub fn resolve_gh_token(profile: &Option<String>) -> Option<String> {
+use crate::state::ForgeProvider;
+
+// ── Forge-aware helpers ─────────────────────────────────────────────
+
+/// Resolve the auth token for a given forge provider and profile.
+pub fn resolve_forge_token(provider: ForgeProvider, profile: &Option<String>) -> Option<String> {
     let profile = profile.as_ref()?;
-    let mut cmd = std::process::Command::new("gh");
-    cmd.args(["auth", "token", "--user", profile]);
+    let (bin, args): (&str, Vec<&str>) = match provider {
+        ForgeProvider::GitHub => ("gh", vec!["auth", "token", "--user", profile]),
+        ForgeProvider::GitLab => ("glab", vec!["auth", "token", "--hostname", "gitlab.com"]),
+    };
+    let mut cmd = std::process::Command::new(bin);
+    cmd.args(&args);
     inject_shell_env(&mut cmd);
     cmd.output()
         .ok()
@@ -267,29 +274,138 @@ pub fn resolve_gh_token(profile: &Option<String>) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-/// Build a `git` Command with HTTPS URL rewriting for GH token auth.
-pub fn git_cmd_with_auth(
+/// Build a `git` Command with HTTPS URL rewriting for forge token auth.
+pub fn git_cmd_with_forge_auth(
     worktree_path: &std::path::Path,
-    gh_token: &Option<String>,
+    provider: ForgeProvider,
+    token: &Option<String>,
 ) -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
-    if let Some(ref token) = gh_token {
-        cmd.args([
-            "-c",
-            &format!(
-                "url.https://x-access-token:{}@github.com/.insteadOf=git@github.com:",
-                token
-            ),
-            "-c",
-            &format!(
-                "url.https://x-access-token:{}@github.com/.insteadOf=ssh://git@github.com/",
-                token
-            ),
-        ]);
+    if let Some(ref token) = token {
+        match provider {
+            ForgeProvider::GitHub => {
+                cmd.args([
+                    "-c",
+                    &format!(
+                        "url.https://x-access-token:{}@github.com/.insteadOf=git@github.com:",
+                        token
+                    ),
+                    "-c",
+                    &format!(
+                        "url.https://x-access-token:{}@github.com/.insteadOf=ssh://git@github.com/",
+                        token
+                    ),
+                ]);
+            }
+            ForgeProvider::GitLab => {
+                cmd.args([
+                    "-c",
+                    &format!(
+                        "url.https://oauth2:{}@gitlab.com/.insteadOf=git@gitlab.com:",
+                        token
+                    ),
+                    "-c",
+                    &format!(
+                        "url.https://oauth2:{}@gitlab.com/.insteadOf=ssh://git@gitlab.com/",
+                        token
+                    ),
+                ]);
+            }
+        }
     }
     cmd.current_dir(worktree_path);
     inject_shell_env(&mut cmd);
     cmd
+}
+
+/// Build a forge CLI Command with the appropriate token env var injected.
+pub fn forge_cmd_with_auth(
+    worktree_path: &std::path::Path,
+    provider: ForgeProvider,
+    token: &Option<String>,
+) -> std::process::Command {
+    let (bin, env_var) = match provider {
+        ForgeProvider::GitHub => ("gh", "GH_TOKEN"),
+        ForgeProvider::GitLab => ("glab", "GITLAB_TOKEN"),
+    };
+    let mut cmd = std::process::Command::new(bin);
+    cmd.current_dir(worktree_path);
+    inject_shell_env(&mut cmd);
+    if let Some(ref token) = token {
+        cmd.env(env_var, token);
+    }
+    cmd
+}
+
+/// Extract "owner/repo" (NWO) from a repo's remote origin URL for the given provider.
+pub fn extract_forge_nwo(path: &std::path::Path, provider: ForgeProvider) -> Option<String> {
+    let url = get_remote_url(path)?;
+    let hostname = forge_hostname(provider);
+    let path_part = if let Some(rest) = url.strip_prefix(&format!("git@{}:", hostname)) {
+        Some(rest)
+    } else {
+        url.split(&format!("{}/", hostname)).nth(1)
+    };
+    path_part.map(|p| p.trim_end_matches(".git").to_string())
+}
+
+/// Detect which forge provider a repo uses based on its remote origin URL.
+pub fn detect_forge_provider(path: &std::path::Path) -> ForgeProvider {
+    if let Some(url) = get_remote_url(path) {
+        if url.contains("gitlab.com") {
+            return ForgeProvider::GitLab;
+        }
+    }
+    ForgeProvider::GitHub // default
+}
+
+fn get_remote_url(path: &std::path::Path) -> Option<String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["remote", "get-url", "origin"]);
+    cmd.current_dir(path);
+    inject_shell_env(&mut cmd);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn forge_hostname(provider: ForgeProvider) -> &'static str {
+    match provider {
+        ForgeProvider::GitHub => "github.com",
+        ForgeProvider::GitLab => "gitlab.com",
+    }
+}
+
+/// Return the forge token env var name for agent injection.
+pub fn forge_token_env_var(provider: ForgeProvider) -> &'static str {
+    match provider {
+        ForgeProvider::GitHub => "GH_TOKEN",
+        ForgeProvider::GitLab => "GITLAB_TOKEN",
+    }
+}
+
+/// Return the git config URL rewriting parameters for agent processes.
+pub fn forge_git_config_params(provider: ForgeProvider, token: &str) -> String {
+    match provider {
+        ForgeProvider::GitHub => format!(
+            "'url.https://oauth2:{}@github.com/.insteadOf=git@github.com:'",
+            token
+        ),
+        ForgeProvider::GitLab => format!(
+            "'url.https://oauth2:{}@gitlab.com/.insteadOf=git@gitlab.com:'",
+            token
+        ),
+    }
+}
+
+// ── Legacy wrappers (thin shims to minimize churn) ──────────────────
+
+/// Resolve the GH token for a given profile via `gh auth token`.
+/// Returns None if no profile is set or the token cannot be obtained.
+pub fn resolve_gh_token(profile: &Option<String>) -> Option<String> {
+    resolve_forge_token(ForgeProvider::GitHub, profile)
 }
 
 /// Build a `gh` Command with GH_TOKEN env injected.
@@ -297,38 +413,11 @@ pub fn gh_cmd_with_auth(
     worktree_path: &std::path::Path,
     gh_token: &Option<String>,
 ) -> std::process::Command {
-    let mut cmd = std::process::Command::new("gh");
-    cmd.current_dir(worktree_path);
-    inject_shell_env(&mut cmd);
-    if let Some(ref token) = gh_token {
-        cmd.env("GH_TOKEN", token);
-    }
-    cmd
+    forge_cmd_with_auth(worktree_path, ForgeProvider::GitHub, gh_token)
 }
 
-/// Extract "owner/repo" from a repo's remote origin URL.
+/// Extract "owner/repo" from a repo's remote origin URL (GitHub only).
 /// Returns None if not a GitHub repo or if the remote can't be read.
 pub fn extract_gh_nwo(path: &std::path::Path) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.args(["remote", "get-url", "origin"]);
-    cmd.current_dir(path);
-    inject_shell_env(&mut cmd);
-
-    let output = cmd.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    // Match patterns:
-    //   git@github.com:owner/repo.git
-    //   https://github.com/owner/repo.git
-    //   ssh://git@github.com/owner/repo.git
-    let path_part = if let Some(rest) = url.strip_prefix("git@github.com:") {
-        Some(rest)
-    } else {
-        url.split("github.com/").nth(1)
-    };
-
-    path_part.map(|p| p.trim_end_matches(".git").to_string())
+    extract_forge_nwo(path, ForgeProvider::GitHub)
 }

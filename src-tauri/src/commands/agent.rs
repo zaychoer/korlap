@@ -176,7 +176,8 @@ pub fn send_message(
     // Extract all needed data from state in one lock
     let (
         worktree_path,
-        gh_profile,
+        forge_profile,
+        forge_provider,
         ws_branch,
         repo_path,
         user_system_prompt,
@@ -207,7 +208,8 @@ pub fn send_message(
         let sid = st.session_ids.get(&workspace_id).cloned();
         (
             ws.worktree_path.clone(),
-            repo.gh_profile.clone(),
+            repo.forge_profile.clone(),
+            repo.forge_provider,
             ws.branch.clone(),
             repo.path.clone(),
             user_sp,
@@ -223,8 +225,8 @@ pub fn send_message(
 
     let backend = get_backend(provider);
 
-    // Get GH token per-profile (never switch global auth)
-    let gh_token = super::helpers::resolve_gh_token(&gh_profile);
+    // Get forge token per-profile (never switch global auth)
+    let forge_token = super::helpers::resolve_forge_token(forge_provider, &forge_profile);
 
     // Resolve MCP server script path
     let mcp_dir = data_dir.join("mcp");
@@ -283,7 +285,8 @@ pub fn send_message(
         mcp_dir,
         workspace_id: workspace_id.clone(),
         images_dir,
-        gh_token,
+        forge_token,
+        forge_provider,
         disallowed_tools: super::agent_backend::DISALLOWED_WORKTREE_TOOLS,
     };
 

@@ -122,6 +122,18 @@ pub fn run() {
             commands::github::get_pr_status,
             commands::github::get_pr_template,
             commands::github::gh_pr_merge,
+            // gitlab
+            commands::gitlab::list_gl_profiles,
+            commands::gitlab::check_gl_cli,
+            commands::gitlab::gl_auth_login,
+            commands::gitlab::cancel_gl_auth_login,
+            commands::gitlab::list_gl_repos,
+            commands::gitlab::clone_gl_repo,
+            commands::gitlab::create_gl_repo,
+            commands::gitlab::check_repo_gl_access,
+            commands::gitlab::get_mr_status,
+            commands::gitlab::get_mr_template,
+            commands::gitlab::gl_mr_merge,
             // jira
             commands::jira::get_jira_issues,
             // agent
